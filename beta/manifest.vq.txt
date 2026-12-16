@@ -1,0 +1,15 @@
+3045022100e65c86df64eeaf65593ea9b4ff6a20aee3c2305af62831429636b339f5d723650220622a0ff1398865d80d17b3ab4cb3bbbdcc8682ee4486517de312f12ed753976e
+VQ1
+com.nandoxzt.vitaquest.pilot
+beta
+web
+1.4.0-elysium
+2
+3
+3
+1
+0
+20c5ca0b0aeee34145cec80e9fdb0a057bf70818758320e85dc29c3b700d2137
+903494
+21ed939b827f4d052ab97ef62266baab8dbf1a64f3aa8a3178325cd850f8ec64
+Elysium · Inicio compacto, rutinas, diario, Lumi World y perfil.
