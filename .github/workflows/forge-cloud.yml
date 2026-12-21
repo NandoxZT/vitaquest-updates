@@ -1,0 +1,48 @@
+name: VitaQuest Forge Cloud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostico:
+    name: Verificar canal Beta
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: vitaquest-beta
+
+    steps:
+      - name: Iniciar Forge Cloud
+        run: |
+          echo "VitaQuest Forge Cloud 1.0"
+          echo "Modo diagnostico"
+          echo "Sin firma ni publicacion"
+
+      - name: Verificar manifiesto OTA
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          URL="https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta"
+
+          curl -fsS --max-time 30 \
+            "$URL/manifest.vq" -o manifest.vq
+
+          HASH="787320a07708d2945360d9c198a70ddbbf11f02e9528d020f9c748dc0ea862cd"
+
+          echo "$HASH  manifest.vq" | sha256sum -c -
+
+          echo "Manifiesto conocido verificado"
+          echo "Canal Beta"
+          echo "Version 1.4.0-elysium"
+          echo "Secuencia 2"
+
+      - name: Resultado
+        run: |
+          echo "## VitaQuest Forge Cloud" >> "$GITHUB_STEP_SUMMARY"
+          echo "Diagnostico completado correctamente." >> "$GITHUB_STEP_SUMMARY"
+          echo "Manifiesto Beta reconocido." >> "$GITHUB_STEP_SUMMARY"
+          echo "Sin cambios en produccion." >> "$GITHUB_STEP_SUMMARY"
