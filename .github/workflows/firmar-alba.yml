@@ -9,6 +9,8 @@ jobs:
   firma:
     if: github.repository == 'NandoxZT/vitaquest-updates' && github.ref == 'refs/heads/main' && github.actor == 'NandoxZT'
     environment: vitaquest-beta
+    outputs:
+      manifest: ${{ steps.exportar.outputs.manifest }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -56,6 +58,7 @@ jobs:
           fs.writeFileSync('manifest.vq',signature.toString('hex')+'\n'+payload.toString(),{flag:'wx'});
           NODE
       - name: Comprobar que Beta sigue igual y mostrar manifiesto público sin desplegar
+        id: exportar
         shell: bash
         run: |
           set -euo pipefail
@@ -64,3 +67,27 @@ jobs:
           printf '### Alba · firma verificada · sin despliegue\n\n```\n' >> "$GITHUB_STEP_SUMMARY"
           cat manifest.vq >> "$GITHUB_STEP_SUMMARY"
           printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'manifest=%s\n' "$(base64 -w0 manifest.vq)" >> "$GITHUB_OUTPUT"
+  guardar:
+    name: Guardar únicamente el manifiesto público
+    needs: firma
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Restaurar los bytes firmados sin añadir saltos de línea
+        shell: bash
+        env:
+          MANIFEST: ${{ needs.firma.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          test -n "$MANIFEST"
+          printf '%s' "$MANIFEST" | base64 --decode > manifest.vq
+          test -s manifest.vq
+          sha256sum manifest.vq
+      - name: Descargar desde el resumen de Actions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alba-1.5.0-beta-3-${{ github.run_id }}-${{ github.run_attempt }}
+          path: manifest.vq
+          if-no-files-found: error
+          retention-days: 7
