@@ -1,0 +1,66 @@
+name: Forge Cloud · Firmar Alba 1.5.0
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: forge-firma-alba
+  cancel-in-progress: false
+jobs:
+  firma:
+    if: github.repository == 'NandoxZT/vitaquest-updates' && github.ref == 'refs/heads/main' && github.actor == 'NandoxZT'
+    environment: vitaquest-beta
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Comprobar base Beta pública
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -q -fsS --proto '=https' --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest.vq -o base.vq
+          echo '787320a07708d2945360d9c198a70ddbbf11f02e9528d020f9c748dc0ea862cd  base.vq' | sha256sum -c -
+      - name: Firmar exclusivamente el digest aprobado de Alba
+        shell: bash
+        env:
+          PEM: ${{ secrets.VQ_OTA_PEM }}
+          PASS: ${{ secrets.VQ_OTA_PASS }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs'), c=require('node:crypto');
+          const pub=`-----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERd/rB0uEGlWr2BYrgqrpdEXlMz6y
+          nnJWPIDIB6BkQgz2vA3arMT+9infcAwNpD5wAxG0UFHBlsEWeyH2uEi1/Q==
+          -----END PUBLIC KEY-----`;
+          const base=fs.readFileSync('base.vq');
+          if(c.createHash('sha256').update(base).digest('hex')!=='787320a07708d2945360d9c198a70ddbbf11f02e9528d020f9c748dc0ea862cd')throw Error('Base distinta');
+          const [sig,...fields]=base.toString().split('\n');
+          if(!c.verify('sha256',Buffer.from(fields.join('\n')),pub,Buffer.from(sig,'hex')))throw Error('Base inválida');
+          const candidate='001f9ecb75c2969114683900d288d30d322143d82e37a915d8b935e39177d913';
+          fields[4]='1.5.0-alba';
+          fields[5]='3';
+          fields[11]='1460493';
+          fields[12]=candidate;
+          fields[13]='Alba · Guía del valle, evolución y retratos.';
+          const payload=Buffer.from(fields.join('\n'));
+          let key;
+          try {
+            if(!process.env.PASS || !process.env.PEM?.trim().startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----'))throw Error();
+            key=c.createPrivateKey({key:process.env.PEM.trim(),passphrase:process.env.PASS});
+            if(!c.createPublicKey(key).equals(c.createPublicKey(pub)))throw Error();
+          } catch {
+            console.error('Revisa los secretos de firma OTA y la identidad de la clave.');
+            process.exit(1);
+          }
+          const signature=c.sign('sha256',payload,key);
+          if(!c.verify('sha256',payload,pub,signature))throw Error('Firma no válida');
+          fs.writeFileSync('manifest.vq',signature.toString('hex')+'\n'+payload.toString(),{flag:'wx'});
+          NODE
+      - name: Comprobar que Beta sigue igual y mostrar manifiesto público sin desplegar
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -q -fsS --proto '=https' --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest.vq -o live.vq
+          cmp base.vq live.vq
+          printf '### Alba · firma verificada · sin despliegue\n\n```\n' >> "$GITHUB_STEP_SUMMARY"
+          cat manifest.vq >> "$GITHUB_STEP_SUMMARY"
+          printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
