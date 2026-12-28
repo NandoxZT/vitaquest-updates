@@ -1,15 +1,15 @@
-30440220776b4f50d826c96ed1d58ef1f486fbafd51d13c08bb767bd1eb7ed8cff1cdb6e02200513f93fb5f66da08f52ee338be2e63f28d33f575781b05fa16aefac7726a86e
+3044022035394c68adc0edcaa19840b42fb6adc91832b5b168de07aff1b814f2180ea1ac02205a71fba24a7fe848e23cf773541e09e50c7f5c2ccf08b2dca8ea8472c72fce5a
 VQ1
 com.nandoxzt.vitaquest.pilot
 beta
 web
-2.2.0-celestia-beta
-6
-3
-3
+2.3.0-identity-beta
+7
+4
+4
 1
 0
-20c5ca0b0aeee34145cec80e9fdb0a057bf70818758320e85dc29c3b700d2137
-1487426
-bf2768e82614315b77c7d7a4f5db480096488f874c77e361d84254fb1c95338b
-Celestia · Santuario, diario, porciones y descanso con RIR. Android conserva la recuperación de solo lectura.
+89818c944d87e166e3ff4ab52de7c1f347d097d462213ce92f0956c053e4ab6b
+1495822
+90f0f5f97085647d067e37525490d33f1c35dcb73f4574ab7f6b77feb718773a
+Identity · Acceso con Google, correo y gestión de sesiones para el piloto 4.
