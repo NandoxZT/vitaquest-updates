@@ -6,12 +6,23 @@ concurrency:
   group: forge-firma-aetheria
   cancel-in-progress: false
 jobs:
+  comprobar:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - name: Verificar herramientas sin acceder a secretos
+        run: |
+          set -eu
+          node --version
+          curl --version
+          sha256sum --version
   firma:
+    needs: comprobar
     if: github.repository == 'NandoxZT/vitaquest-updates' && github.ref == 'refs/heads/main' && github.actor == 'NandoxZT'
     environment: vitaquest-beta
     outputs:
       manifest: ${{ steps.exportar.outputs.manifest }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 3
     steps:
       - name: Comprobar base Beta pública
@@ -63,7 +74,7 @@ jobs:
           echo "manifest=$(cat result)" >> "$GITHUB_OUTPUT"
   guardar:
     needs: firma
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:
       - name: Extraer únicamente los dos documentos públicos
