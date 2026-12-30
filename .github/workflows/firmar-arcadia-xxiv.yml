@@ -1,0 +1,85 @@
+name: Forge Cloud · Firmar Arcadia XXIV 2.6.3
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: forge-firma-aetheria
+  cancel-in-progress: false
+jobs:
+  firma:
+    if: github.repository == 'NandoxZT/vitaquest-updates' && github.ref == 'refs/heads/main' && github.actor == 'NandoxZT'
+    environment: vitaquest-beta
+    outputs:
+      manifest: ${{ steps.exportar.outputs.manifest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Comprobar base Beta pública
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -q -fsS --proto '=https' --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest.vq -o base.vq
+          echo 'b2160a78e052d0de7ad3a9cc1ff73806d51eac59accf82aee09144559e2a3430  base.vq' | sha256sum -c -
+      - name: Firmar exclusivamente el digest aprobado de Arcadia XXIV
+        shell: bash
+        env:
+          PEM: ${{ secrets.VQ_OTA_PEM }}
+          PASS: ${{ secrets.VQ_OTA_PASS }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs'), c=require('node:crypto');
+          const pub=`-----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERd/rB0uEGlWr2BYrgqrpdEXlMz6y
+          nnJWPIDIB6BkQgz2vA3arMT+9infcAwNpD5wAxG0UFHBlsEWeyH2uEi1/Q==
+          -----END PUBLIC KEY-----`;
+          const base=fs.readFileSync('base.vq');
+          if(c.createHash('sha256').update(base).digest('hex')!=='b2160a78e052d0de7ad3a9cc1ff73806d51eac59accf82aee09144559e2a3430')throw Error('Base distinta');
+          const [sig,...fields]=base.toString().split('\n');
+          if(!c.verify('sha256',Buffer.from(fields.join('\n')),pub,Buffer.from(sig,'hex')))throw Error('Base inválida');
+          let key;
+          try {
+            if(!process.env.PASS || !process.env.PEM?.trim().startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----'))throw Error();
+            key=c.createPrivateKey({key:process.env.PEM.trim(),passphrase:process.env.PASS});
+            if(!c.createPublicKey(key).equals(c.createPublicKey(pub)))throw Error();
+          } catch {
+            console.error('Revisa los secretos de firma OTA y la identidad de la clave.');
+            process.exit(1);
+          }
+          const docs=JSON.parse(Buffer.from('WyJWUTFcbmNvbS5uYW5kb3h6dC52aXRhcXVlc3QucGlsb3RcbmJldGFcbndlYlxuMi42LjMtYXJjYWRpYS1iZXRhXG4xNFxuNFxuNFxuMVxuMFxuODk4MThjOTQ0ZDg3ZTE2NmUzZmY0YWI1MmRlN2MxZjM0N2QwOTdkNDYyMjEzY2U5MmYwOTU2YzA1M2U0YWI2YlxuMTgxMDkyNFxuOWNhNzM1NmFlMDEyNzBkM2FlODQ1YjAxODAxM2QwNzI4ZDhiODUxMTA3MWUzZGI2Yjc3YjFhNDU4MDU1MjhhNlxuQXJjYWRpYSBYWElWIMK3IEx1bWkgM0QsIGJpZW5lc3RhciBzZW1hbmFsLCBkZXNjYW5zb3MgcG9yIGVqZXJjaWNpbyB5IHBvcmNpb25lcyBhanVzdGFibGVzLiIsIntcImZvcm1hdFwiOlwiVlEtVU5JRklFRC0xXCIsXCJwYWNrYWdlXCI6XCJ2aXRhcXVlc3QtcWFcIixcImRlYlZlcnNpb25cIjpcIjEuNi4wLTN+cWE0MFwiLFwiZGViXCI6XCI1Zjg0MzU4YTQ3ZWJjMGI2N2YzMTJjNTM5ZWEwZTU0ODQ5YzEzYWMxNGE2YTg0MGMyOWIwNWQxODRjYTYwNjhlXCIsXCJwYWdlc1wiOlwiOGU2YTlmNWYzZGQzOTI0ZGI1MWRkZmMyMWRlYjkxYmQzMjFiMjY1YTQ3M2JkM2UxMmU2YTUyZDQ3ZjE5ODA2NVwiLFwiYW5kcm9pZFwiOlwiOWNhNzM1NmFlMDEyNzBkM2FlODQ1YjAxODAxM2QwNzI4ZDhiODUxMTA3MWUzZGI2Yjc3YjFhNDU4MDU1MjhhNlwiLFwibWFuaWZlc3RcIjpcIjA5YjA4N2QxNGVkMDE1MTNiYTllOGNiYWFmZGI0YzU0YTZmNTNkNWIwMjZlMDFiMTUwZDY2YWM2NGViYzRkOTVcIixcInNlcXVlbmNlXCI6MTQsXCJ3ZWJcIjoxMjcsXCJ2ZXJzaW9uXCI6XCIyLjYuMy1hcmNhZGlhLWJldGFcIn0iXQ==','base64'));
+          const signed=docs.map(doc=>{
+            const bytes=Buffer.from(doc),sig=c.sign('sha256',bytes,key);
+            if(!c.verify('sha256',bytes,pub,sig))throw Error('Firma inválida');
+            return sig.toString('hex')+'\n'+doc;
+          });
+          fs.writeFileSync('result',Buffer.from(JSON.stringify(signed)).toString('base64'),{flag:'wx'});
+          NODE
+      - name: Confirmar base antes de exportar
+        id: exportar
+        run: |
+          set -euo pipefail
+          curl -q -fsS --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest.vq -o live
+          cmp base.vq live
+          echo "manifest=$(cat result)" >> "$GITHUB_OUTPUT"
+  guardar:
+    needs: firma
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Extraer únicamente los dos documentos públicos
+        env:
+          DOCS: ${{ needs.firma.outputs.manifest }}
+        run: |
+          node <<'NODE'
+          const docs=JSON.parse(Buffer.from(process.env.DOCS,'base64'));
+          ['manifest.vq','catalog.vq'].forEach((name,i)=>require('node:fs').writeFileSync(name,docs[i],{flag:'wx'}));
+          NODE
+      - name: Descargar desde el resumen de Actions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arcadia-beta-14-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            manifest.vq
+            catalog.vq
+          if-no-files-found: error
+          retention-days: 7
