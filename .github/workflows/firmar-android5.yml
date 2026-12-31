@@ -1,0 +1,59 @@
+name: Forge Android · Elysia 5
+on: workflow_dispatch
+permissions: {}
+concurrency: forge-android4
+jobs:
+  firma:
+    if: github.repository == 'NandoxZT/vitaquest-updates' && github.ref == 'refs/heads/main' && github.actor == 'NandoxZT'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: vitaquest-android
+    steps:
+      - name: Verificar candidato fijo
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -q -fsS --retry 3 --proto '=https' --max-time 45 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/forge/android/elysia5.unsigned" -o original.apk
+          echo '8c76b91a121c7d696a04189887035c8768d6d4dcb861537c48a1b64c643056b9  original.apk' | sha256sum -c -
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          zipalign -c -P 16 4 original.apk
+          aapt dump badging original.apk > info
+          grep -F "package: name='com.nandoxzt.vitaquest.pilot' versionCode='5' versionName='3.2.0-beta-pilot'" info
+          if grep -Eq 'application-debuggable|application-testOnly' info; then exit 1; fi
+          unzip -p original.apk assets/vq-policy.properties | grep -Fx 'contract=2f39175c91aa747e08398994b47eeced87849199eda15ecd9a28b9d81f4f74a0'
+      - name: Firmar y cotejar certificado
+        shell: bash
+        env:
+          CIPHER: ${{ secrets.VQ_KEYSTORE_GPG_B64 }}
+          GPG_PASS: ${{ secrets.VQ_GPG_PASS }}
+          STORE: ${{ secrets.VQ_STORE_PASSWORD }}
+          CERT: ${{ vars.VQ_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          : "${CIPHER:?Falta respaldo}" "${GPG_PASS:?Falta GPG}" "${STORE:?Falta PKCS12}"
+          [[ $CERT =~ ^[a-fA-F0-9]{64}$ ]]
+          d=$(mktemp -d /dev/shm/vq.XXXXXXXX)
+          trap 'rm -rf -- "$d"' EXIT
+          printf '%s' "$CIPHER" | base64 -d > "$d/store.gpg"
+          unset CIPHER
+          gpg --homedir "$d" --batch --pinentry-mode loopback --passphrase-fd 0 --output "$d/key.p12" --decrypt "$d/store.gpg" <<< "$GPG_PASS"
+          unset GPG_PASS
+          apksigner sign --ks "$d/key.p12" --ks-type PKCS12 --ks-key-alias vitaquest-pilot --ks-pass env:STORE --out Elysia5.apk original.apk
+          unset STORE
+          apksigner verify --verbose --print-certs Elysia5.apk > verified
+          actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' verified)
+          [[ "$actual" == "${CERT,,}" ]] || { echo 'Certificado diferente'; exit 1; }
+          [[ "$actual" == "4319a37e5fcb718d3a0681acf7179aa352c80f2387847b50aad345e3894049ee" ]]
+          zipalign -c -P 16 4 Elysia5.apk
+          sha256sum Elysia5.apk | tee SHA256SUMS
+      - name: Entregar únicamente el instalador verificado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Elysia5-verificada
+          path: |
+            Elysia5.apk
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
