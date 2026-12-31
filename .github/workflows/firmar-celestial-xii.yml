@@ -1,0 +1,96 @@
+name: Forge Cloud · Firmar Celestial XII 3.0.0
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: forge-firma-aetheria
+  cancel-in-progress: false
+jobs:
+  comprobar:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - name: Verificar herramientas sin acceder a secretos
+        run: |
+          set -eu
+          node --version
+          curl --version
+          sha256sum --version
+  firma:
+    needs: comprobar
+    if: github.repository == 'NandoxZT/vitaquest-updates' && github.ref == 'refs/heads/main' && github.actor == 'NandoxZT'
+    environment: vitaquest-beta
+    outputs:
+      manifest: ${{ steps.exportar.outputs.manifest }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - name: Comprobar base Beta pública
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -q -fsS --proto '=https' --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest.vq -o base.vq
+          echo 'd6aabc4053ac812e39b05a6060b2fe5fca482a2ea7dd4790faedae31ddd89a08  base.vq' | sha256sum -c -
+      - name: Firmar exclusivamente el digest aprobado de Celestial XII
+        shell: bash
+        env:
+          PEM: ${{ secrets.VQ_OTA_PEM }}
+          PASS: ${{ secrets.VQ_OTA_PASS }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs'), c=require('node:crypto');
+          const pub=`-----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERd/rB0uEGlWr2BYrgqrpdEXlMz6y
+          nnJWPIDIB6BkQgz2vA3arMT+9infcAwNpD5wAxG0UFHBlsEWeyH2uEi1/Q==
+          -----END PUBLIC KEY-----`;
+          const base=fs.readFileSync('base.vq');
+          if(c.createHash('sha256').update(base).digest('hex')!=='d6aabc4053ac812e39b05a6060b2fe5fca482a2ea7dd4790faedae31ddd89a08')throw Error('Base distinta');
+          const [sig,...fields]=base.toString().split('\n');
+          if(!c.verify('sha256',Buffer.from(fields.join('\n')),pub,Buffer.from(sig,'hex')))throw Error('Base inválida');
+          let key;
+          try {
+            if(!process.env.PASS || !process.env.PEM?.trim().startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----'))throw Error();
+            key=c.createPrivateKey({key:process.env.PEM.trim(),passphrase:process.env.PASS});
+            if(!c.createPublicKey(key).equals(c.createPublicKey(pub)))throw Error();
+          } catch {
+            console.error('Revisa los secretos de firma OTA y la identidad de la clave.');
+            process.exit(1);
+          }
+          const docs=JSON.parse(Buffer.from('WyJWUTFcbmNvbS5uYW5kb3h6dC52aXRhcXVlc3QucGlsb3RcbmJldGFcbndlYlxuMy4wLjAtY2VsZXN0aWFsLWJldGFcbjE4XG40XG40XG4xXG4wXG44OTgxOGM5NDRkODdlMTY2ZTNmZjRhYjUyZGU3YzFmMzQ3ZDA5N2Q0NjIyMTNjZTkyZjA5NTZjMDUzZTRhYjZiXG4xODQwNDQ0XG4wMGFlMzdlYmQxOTRlNTNiYzA5MjIxNzhjZWU1NTRhOGUxMGE1N2ViM2ZlYWE3YzNkZWZlNzJhZTRkMjJmMzY5XG5DZWxlc3RpYWwgWElJIMK3IFZhbGxlLCBMdW1pIDNELCBwZXJmaWwsIHJlY2V0YXMsIGVudHJlbmFtaWVudG8geSBUb2dldGhlci4iLCJ7XCJmb3JtYXRcIjpcIlZRLVVOSUZJRUQtMVwiLFwicGFja2FnZVwiOlwidml0YXF1ZXN0LXFhXCIsXCJkZWJWZXJzaW9uXCI6XCIxLjYuMC0zfnFhNDdcIixcImRlYlwiOlwiMTM1MTQzYzE0ZmYzODE2MjZmNTRjZGZkMzg1YzE2OTExMDIyYzA3NTA2NDk4YzY0YTcxMmYyZWEyOGE3YTg0MlwiLFwicGFnZXNcIjpcIjZlMjYyNWQ5NWIyNGRiNDBmZjg2MDBiMDlhMWY4YzU4OGFhM2VhMmRmNmU5NTA4MzExNWQ5YzNkYjljNzJjNWRcIixcImFuZHJvaWRcIjpcIjAwYWUzN2ViZDE5NGU1M2JjMDkyMjE3OGNlZTU1NGE4ZTEwYTU3ZWIzZmVhYTdjM2RlZmU3MmFlNGQyMmYzNjlcIixcIm1hbmlmZXN0XCI6XCI1NmRjZDkxYjQ5MGVkODAyMmVjMzQyYjc1NTMzZmMwM2MyYTAwM2I5ZTY3MjlmNmQ2Yjc0YjEzYjcyNDBmNDZiXCIsXCJzZXF1ZW5jZVwiOjE4LFwid2ViXCI6MTQ1LFwidmVyc2lvblwiOlwiMy4wLjAtY2VsZXN0aWFsLWJldGFcIn0iXQ==','base64'));
+          const signed=docs.map(doc=>{
+            const bytes=Buffer.from(doc),sig=c.sign('sha256',bytes,key);
+            if(!c.verify('sha256',bytes,pub,sig))throw Error('Firma inválida');
+            return sig.toString('hex')+'\n'+doc;
+          });
+          fs.writeFileSync('result',Buffer.from(JSON.stringify(signed)).toString('base64'),{flag:'wx'});
+          NODE
+      - name: Confirmar base antes de exportar
+        id: exportar
+        run: |
+          set -euo pipefail
+          curl -q -fsS --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest.vq -o live
+          cmp base.vq live
+          echo "manifest=$(cat result)" >> "$GITHUB_OUTPUT"
+  guardar:
+    needs: firma
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - name: Extraer únicamente los dos documentos públicos
+        env:
+          DOCS: ${{ needs.firma.outputs.manifest }}
+        run: |
+          node <<'NODE'
+          const docs=JSON.parse(Buffer.from(process.env.DOCS,'base64'));
+          ['manifest.vq','catalog.vq'].forEach((name,i)=>require('node:fs').writeFileSync(name,docs[i],{flag:'wx'}));
+          NODE
+      - name: Descargar desde el resumen de Actions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: celestial-beta-18-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            manifest.vq
+            catalog.vq
+          if-no-files-found: error
+          retention-days: 7
