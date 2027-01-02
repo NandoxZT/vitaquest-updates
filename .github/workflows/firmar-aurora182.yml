@@ -1,0 +1,96 @@
+name: Forge Cloud · Firmar Aurora 3.6.0
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: forge-firma-aetheria
+  cancel-in-progress: false
+jobs:
+  comprobar:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - name: Verificar herramientas sin acceder a secretos
+        run: |
+          set -eu
+          node --version
+          curl --version
+          sha256sum --version
+  firma:
+    needs: comprobar
+    if: github.repository == 'NandoxZT/vitaquest-updates' && github.ref == 'refs/heads/main' && github.actor == 'NandoxZT'
+    environment: vitaquest-beta
+    outputs:
+      manifest: ${{ steps.exportar.outputs.manifest }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - name: Comprobar base Beta pública
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -q -fsS --proto '=https' --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest5.vq -o base.vq
+          echo 'f9231d4b9277e189c59cb40951531d816323726b2853852d9db38acd9a75e08c  base.vq' | sha256sum -c -
+      - name: Firmar exclusivamente el digest aprobado de Aurora
+        shell: bash
+        env:
+          PEM: ${{ secrets.VQ_OTA_PEM }}
+          PASS: ${{ secrets.VQ_OTA_PASS }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs'), c=require('node:crypto');
+          const pub=`-----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERd/rB0uEGlWr2BYrgqrpdEXlMz6y
+          nnJWPIDIB6BkQgz2vA3arMT+9infcAwNpD5wAxG0UFHBlsEWeyH2uEi1/Q==
+          -----END PUBLIC KEY-----`;
+          const base=fs.readFileSync('base.vq');
+          if(c.createHash('sha256').update(base).digest('hex')!=='f9231d4b9277e189c59cb40951531d816323726b2853852d9db38acd9a75e08c')throw Error('Base distinta');
+          const [sig,...fields]=base.toString().split('\n');
+          if(!c.verify('sha256',Buffer.from(fields.join('\n')),pub,Buffer.from(sig,'hex')))throw Error('Base inválida');
+          let key;
+          try {
+            if(!process.env.PASS || !process.env.PEM?.trim().startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----'))throw Error();
+            key=c.createPrivateKey({key:process.env.PEM.trim(),passphrase:process.env.PASS});
+            if(!c.createPublicKey(key).equals(c.createPublicKey(pub)))throw Error();
+          } catch {
+            console.error('Revisa los secretos de firma OTA y la identidad de la clave.');
+            process.exit(1);
+          }
+          const docs=JSON.parse(Buffer.from('WyJWUTFcbmNvbS5uYW5kb3h6dC52aXRhcXVlc3QucGlsb3RcbmJldGFcbndlYlxuMy42LjAtYXVyb3JhLWJldGFcbjI2XG41XG41XG4xXG4wXG4yZjM5MTc1YzkxYWE3NDdlMDgzOTg5OTRiNDdlZWNlZDg3ODQ5MTk5ZWRhMTVlY2Q5YTI4YjlkODFmNGY3NGEwXG4xODY3MzYzXG42NjBkYTI3OTZlYWE2ZTE0ZGIzMDAyN2VhMGI1M2UyZjY4MDJiMmYxYTJmOTkxZjg0NWUwODQ2NzFlMGY4MTYyXG5BdXJvcmEgXHUwMGI3IFJlZ2lzdHJvIGRlIGNvbWlkYXMsIGVudHJlbmFtaWVudG8sIEx1bWkgeSBtZW5cdTAwZmEgY29tcGFjdG8uIiwgIntcImZvcm1hdFwiOlwiVlEtVU5JRklFRC0xXCIsXCJwYWNrYWdlXCI6XCJ2aXRhcXVlc3QtcWFcIixcImRlYlZlcnNpb25cIjpcIjEuNi4wLTN+cWE1MlwiLFwiZGViXCI6XCI1ZjQzOGIyMTIxODFmZDk5MDE0NjVjOWFmYWE1ZjIyZmM1N2QzOTdlMGIyMGVjNGM3YTJlOTk1YTQ2YzM4YjU1XCIsXCJwYWdlc1wiOlwiYjAwNzZkZjlmNDUzNDQ1MGZiOGRjYmQxMzY0ODJhZWQzMTZhOTBlZjk1ZDQ3Njg1ZWM0OGE2ODc4YTViNTA1MlwiLFwiYW5kcm9pZFwiOlwiNjYwZGEyNzk2ZWFhNmUxNGRiMzAwMjdlYTBiNTNlMmY2ODAyYjJmMWEyZjk5MWY4NDVlMDg0NjcxZTBmODE2MlwiLFwibWFuaWZlc3RcIjpcIjE3YmQyYWJlMDg3ODliMTIyMTdjNzY5OGUyMDhiYzU4NzFmYmFmNGU1YzBhMDNmZjNjYTBmMjlkMmUyOGQzYjRcIixcInNlcXVlbmNlXCI6MjYsXCJ3ZWJcIjoxODIsXCJ2ZXJzaW9uXCI6XCIzLjYuMC1hdXJvcmEtYmV0YVwifSJd','base64'));
+          const signed=docs.map(doc=>{
+            const bytes=Buffer.from(doc),sig=c.sign('sha256',bytes,key);
+            if(!c.verify('sha256',bytes,pub,sig))throw Error('Firma inválida');
+            return sig.toString('hex')+'\n'+doc;
+          });
+          fs.writeFileSync('result',Buffer.from(JSON.stringify(signed)).toString('base64'),{flag:'wx'});
+          NODE
+      - name: Confirmar base antes de exportar
+        id: exportar
+        run: |
+          set -euo pipefail
+          curl -q -fsS --max-time 25 https://raw.githubusercontent.com/NandoxZT/vitaquest-updates/main/beta/manifest5.vq -o live
+          cmp base.vq live
+          echo "manifest=$(cat result)" >> "$GITHUB_OUTPUT"
+  guardar:
+    needs: firma
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - name: Extraer únicamente el manifiesto público
+        env:
+          DOCS: ${{ needs.firma.outputs.manifest }}
+        run: |
+          node <<'NODE'
+          const docs=JSON.parse(Buffer.from(process.env.DOCS,'base64'));
+          ['manifest5.vq','catalog.vq'].forEach((name,i)=>require('node:fs').writeFileSync(name,docs[i],{flag:'wx'}));
+          NODE
+      - name: Descargar desde el resumen de Actions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aurora-182-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            manifest5.vq
+            catalog.vq
+          if-no-files-found: error
+          retention-days: 7
